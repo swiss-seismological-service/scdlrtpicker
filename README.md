@@ -290,7 +290,8 @@ Here is how to configure it (in global bindings):
 
 #### Reliable picks (analysis, routine monitoring, scolv)
 
-For P, use one window centred on the trigger. The pick is delayed by about half
+For P, use a single window centred on the trigger (this assumes the model was
+trained with onsets centred in the window). The pick is delayed by about half
 the model window past its onset:
 
 ```
@@ -300,16 +301,16 @@ picker.DL3C.maxAttempts = 1     # one window
 # picker.DL3C.strategy          # not relevant with a single window
 ```
 
-Or evaluate a few windows and keep the most confident:
+For S, if the S–P time is predictable, one window is enough:
 
 ```
-# picker.DL3C.maxAttempts       # unset: auto count; or select how many windows to compute over [minLatency, maxLatency]
-picker.DL3C.minLatency  = 3     # earliest window ends 3 s after the trigger
-picker.DL3C.maxLatency  = 30    # latest window ends 30 s after the trigger
-picker.DL3C.strategy = best     # evaluate every window, keep the most confident
+spicker.SDL3C.maxAttempts = 1     # one window
+spicker.SDL3C.maxLatency  = 27    # 12 + 15: centred on S–P = 12 s
+# spicker.SDL3C.minLatency        # disregarded when maxAttempts is 1
+# spicker.SDL3C.strategy          # not relevant with a single window
 ```
 
-For S a single window is usually not enough: the S picker runs off a P pick and
+Usually that is not enough: the S picker runs off a P pick and
 the S–P time varies with distance, so sweep the S–P range instead. With a
 centred 30 s model (`W/2 = 15`), searching S–P from 3 to 45 s:
 
@@ -320,45 +321,56 @@ spicker.SDL3C.maxLatency = 60     # 45 + 15: latest window centred on S–P = 45
 spicker.SDL3C.strategy   = best   # evaluate every window, keep the most confident
 ```
 
-If the S–P time is predictable, one window is enough:
-
-```
-spicker.SDL3C.maxAttempts = 1     # one window
-spicker.SDL3C.maxLatency  = 27    # 12 + 15: centred on S–P = 12 s
-# spicker.SDL3C.minLatency        # disregarded when maxAttempts is 1
-# spicker.SDL3C.strategy          # not relevant with a single window
-```
+Keep in mind that a sweep also increases false picks (see the fast picks section below),
+so try to keep the maxAttempts low.
 
 #### Fast picks (early warning, fast association)
 
-Start close to the reference and accept the first confident window:
-
-For P, use first window ≈ all pre-trigger buffer:
+For P, use a model trained to place the onset near the end of the window
+(e.g. 2 s before the end), and configure a single window ending 2 s after the
+trigger (adjust this slightly if your STA/LTA trigger tends to fire early or
+late):
 
 ```
-picker.DL3C.minLatency  = 1      # earliest window ends 1 s after the trigger
+picker.DL3C.maxAttempts = 1     # one window
+picker.DL3C.maxLatency  = 2     # the window ends 2 s after the trigger
+# picker.DL3C.minLatency        # unset: same as maxLatency; disregarded when maxAttempts is 1
+# picker.DL3C.strategy          # not relevant with a single window
+```
+
+Alternatively, start close to the trigger, evaluate a few windows and accept
+the first confident one:
+
+```
+picker.DL3C.minLatency  = 2      # earliest window ends 2 s after the trigger
 picker.DL3C.maxLatency  = 8      # stop sweeping 8 s after the trigger
-picker.DL3C.maxAttempts = 8      # windows 1 s apart: 1, 2, ..., 8 s after the trigger
+picker.DL3C.maxAttempts = 4      # windows 2 s apart: 2, 4, 6, 8 s after the trigger
 picker.DL3C.strategy    = fast   # accept the first window over minConfidence
 ```
 
-Set `maxAttempts` explicitly here: unset, it spaces the windows half a model
-window apart, which for a 30 s model leaves just two windows, at 1 s and 8 s,
-so a pick the first window isn't confident about waits until 8 s.
+**Beware**, however, that this configuration increases the number of false
+picks. Every window the picker tries is another chance to pick something on
+noise. With multiple windows, a trigger yields a pick as soon as **any** of
+them is confident, so false picks grow with `maxAttempts`, whereas real onsets
+are mostly found in the first window anyway. A model that produces a false P
+on about 3-4% of noise triggers can easily exceed 10% with several attempts,
+which in a network with many stations leads to false event detections. 
 
 For S, the model must be trained on onsets near the window end, as for P.
-With one that picks an S about 1 s before the window end (`e = 1`),
-searching S–P from 0 to 15 s with a window every second:
+With one that picks an S anywhere from about 1 s before the window end
+onwards (`e = 1`), searching S–P from 0 to 15 s with four windows:
 
 ```
 spicker.SDL3C.minLatency  = 1     # 0 + 1: earliest window ends 1 s after the P pick
 spicker.SDL3C.maxLatency  = 16    # 15 + 1: an S beyond S–P = 15 s is not found
-spicker.SDL3C.maxAttempts = 16    # windows 1 s apart: S picked ~1–2 s after its onset
+spicker.SDL3C.maxAttempts = 4     # windows 5 s apart: 1, 6, 11, 16 s after the P pick
 spicker.SDL3C.strategy    = fast  # accept the first window over minConfidence
 ```
 
 Leaving `maxAttempts` unset here would space the windows `W/2` apart, so the S
-pick could come up to `W/2` later than it needs to.
+pick could come up to `W/2` later than it needs to. As for P, keep
+`maxAttempts` as low as possible, since every extra window increases the
+number of false picks.
 
 Early windows like these are mostly data from before the P pick: the first one
 above ends just 1 s after it. The S picker only searches the part of each
@@ -367,7 +379,6 @@ it can become the S pick; a window that ends before the P pick is skipped.
 
 The first pick can be emitted with near-zero added latency; later windows are
 only used if the early ones are not confident enough.
-
 
 The rest of this section is scautopick-specific:
 

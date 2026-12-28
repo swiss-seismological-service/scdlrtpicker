@@ -59,13 +59,17 @@ namespace Processing {
  *
  * If the model also declares seiscomp.picker.polarityLabels, the
  * first-motion polarity at the picked sample is read and set on the
- * Result whenever it reaches polarityMinConfidence (default 0.5),
- * left unset otherwise (see onnxmodel.h::ReadPolarity()). If it
+ * Result as up/down whenever it reaches polarityMinConfidence
+ * (default 0.5); below that it is set to UNDECIDABLE if
+ * polarityUndecidable is on (default off), left unset otherwise (see
+ * onnxmodel.h::ReadPolarity()). Every pick whose polarity was assessed
+ * carries the up/down values read as comments (see finalizePick()).
+ * If it
  * declares seiscomp.picker.uncertaintyLabels, the picked sample's
  * time uncertainty is read the same way (see ReadUncertainty());
  * without either, both are left unset/-1, same as before these were
  * supported. Neither requires any config beyond the model itself,
- * except polarityMinConfidence.
+ * except polarityMinConfidence/polarityUndecidable.
  *
  * The model's polarity refers to the counts of the vertical channel;
  * setup() relates it to the ground motion from the channel's inventory
@@ -85,6 +89,15 @@ template <int NComponents>
 class DLPicker : public Picker {
 	public:
 		enum class Strategy { Fast, Best };
+
+		// An attempt's polarity, as set on the Result, and whether and
+		// with which up/down values the model's polarity was read.
+		struct PolarityInfo {
+			OPT(Polarity) polarity;
+			bool          assessed = false;
+			double        up = 0.0;
+			double        down = 0.0;
+		};
 
 		DLPicker();
 
@@ -122,12 +135,11 @@ class DLPicker : public Picker {
 		// Emits a Result for an already-evaluated attempt; shared by
 		// both strategy paths in process(). polarity/lowerUncertainty/
 		// upperUncertainty come from ReadPolarity()/ReadUncertainty()
-		// at the winning attempt's pick sample; polarity unset or
+		// at the winning attempt's pick; polarity unset or
 		// uncertainty -1 if the model doesn't declare them.
 		void acceptPick(const Record *record, const Core::Time &pickTime,
-		                 double confidence, OPT(Polarity) polarity,
-		                 double polarityConfidence, double lowerUncertainty,
-		                 double upperUncertainty);
+		                 double confidence, const PolarityInfo &polarity,
+		                 double lowerUncertainty, double upperUncertainty);
 
 	private:
 		// Wraps the process-wide cached OnnxSession; fresh per trigger.
@@ -139,14 +151,17 @@ class DLPicker : public Picker {
 		// Minimum ReadPolarity() confidence to set Result::polarity;
 		// see the class comment.
 		double              _polarityMinConfidence;
-		double              _lastPolarityConfidence;
+
+		// Below _polarityMinConfidence: UNDECIDABLE if true, unset
+		// otherwise; see the class comment.
+		bool                _polarityUndecidable;
 
 		// The vertical channel's orientation as it affects polarity;
 		// set in setup(), see the class comment.
 		PolaritySense       _polaritySense;
 
-		// Whether the just-accepted pick's polarity was set
-		bool                _lastPolaritySet;
+		// The just-accepted pick's polarity, for finalizePick()
+		PolarityInfo        _lastPolarity;
 
 		// Confidence-derived uncertainty, overriding the model's
 		// uncertaintyLabels; empty unless configured. See the class
@@ -164,8 +179,7 @@ class DLPicker : public Picker {
 		// every attempt has run.
 		double              _bestConfidence;
 		Core::Time          _bestPickTime;
-		OPT(Polarity)       _bestPolarity;
-		double              _bestPolarityConfidence;
+		PolarityInfo        _bestPolarity;
 		double              _bestLowerUncertainty;
 		double              _bestUpperUncertainty;
 

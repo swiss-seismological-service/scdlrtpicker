@@ -474,27 +474,27 @@ std::map<std::string, std::vector<float>> OnnxPickerStream::evaluate(const Core:
 
 
 // >>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>
-OPT(int) ReadPolarity(const std::map<std::string, std::vector<float>> &probs,
-                       const std::vector<std::string> &polarityLabels, int idx,
-                       double minConfidence, double &confidence) {
-	confidence = 0.0;
+PolarityReading ReadPolarity(const std::map<std::string, std::vector<float>> &probs,
+                             const std::vector<std::string> &polarityLabels, int idx,
+                             double minConfidence, double &up, double &down) {
+	up = down = 0.0;
 	if ( polarityLabels.size() != 2 || idx < 0 ) {
-		return Core::None;
+		return PolarityReading::Unavailable;
 	}
 
-	auto up = probs.find(polarityLabels[0]);
-	auto down = probs.find(polarityLabels[1]);
-	if ( up == probs.end() || down == probs.end() ||
-	     (size_t)idx >= up->second.size() || (size_t)idx >= down->second.size() ) {
-		return Core::None;
+	auto upRow = probs.find(polarityLabels[0]);
+	auto downRow = probs.find(polarityLabels[1]);
+	if ( upRow == probs.end() || downRow == probs.end() ||
+	     (size_t)idx >= upRow->second.size() || (size_t)idx >= downRow->second.size() ) {
+		return PolarityReading::Unavailable;
 	}
 
-	double u = up->second[idx], d = down->second[idx];
-	confidence = std::max(u, d);
-	if ( confidence < minConfidence ) {
-		return Core::None;
+	up = upRow->second[idx];
+	down = downRow->second[idx];
+	if ( std::max(up, down) < minConfidence ) {
+		return PolarityReading::Undecided;
 	}
-	return u >= d ? 0 : 1;
+	return up >= down ? PolarityReading::Up : PolarityReading::Down;
 }
 // <<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<
 

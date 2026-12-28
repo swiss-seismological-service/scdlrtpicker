@@ -169,10 +169,18 @@ the curves should be probabilities in `[0, 1]`.
 `seiscomp.picker.polarityLabels` as two names from `phases`, `<up-row>,<down-row>`
 (e.g. `Polarity_U,Polarity_D`): rows giving first-motion polarity at the same
 sample index as the picked phase. Whichever row is higher at that sample wins,
-and the pick's polarity is set only if that value also clears
-`polarityMinConfidence`; otherwise it is left unset. S pickers ignore this key,
-since `SecondaryPicker::Result` has no polarity field. Without
-`polarityLabels`, polarity is always left unset.
+and the pick's polarity is set to up/down only if that value also clears
+`polarityMinConfidence`. Below it, the model saw the onset but no clear first
+motion (e.g. an emergent onset): polarity is set to *undecidable* if
+`polarityUndecidable` is true, left unset otherwise (the default). S pickers
+ignore this key, since `SecondaryPicker::Result` has no polarity field.
+Without `polarityLabels`, polarity is always left unset.
+
+Every P pick whose polarity was assessed — up, down, undecidable, or left
+unset below `polarityMinConfidence` — carries the values read as
+`polarity_up` and `polarity_down` comments (referring to ground motion, see
+below), plus `polarity_confidence`, the higher of the two. These are meant
+for tuning `polarityMinConfidence` on real picks.
 
 The model sees raw counts, so its polarity refers to the vertical channel's
 counts; the plugin relates it to the ground motion from the channel's
@@ -495,7 +503,9 @@ no comment field), so for S picks the confidence is only available through
 `extraPickComments`.
 
 If the model declares `seiscomp.picker.polarityLabels` (P side only), the
-pick's polarity is set as well, alongside a `polarity_confidence` comment; if
+pick's polarity is set as well (up, down, or undecidable with
+`polarityUndecidable`), alongside `polarity_confidence`, `polarity_up` and
+`polarity_down` comments; if
 it declares `seiscomp.picker.uncertaintyLabels` (P and/or S), or
 `uncertaintyMap` is configured, the pick's time lower/upper uncertainty are
 set. Otherwise both are left unset — see "Polarity"/"Uncertainty" above.

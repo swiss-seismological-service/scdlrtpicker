@@ -77,12 +77,23 @@
 					<parameter name="polarityMinConfidence" type="double" default="0.5">
 						<description>
 						Minimum confidence (in [0,1]) to set the pick's
-						first-motion polarity, compared against the model's
-						first-motion output at the picked sample. Only
-						relevant if the model also exports
-						seiscomp.picker.polarityLabels; ignored otherwise.
-						Below this, polarity is left unset rather than
-						reported as undecidable.
+						first-motion polarity to up or down, compared against
+						the higher of the model's up/down outputs at the
+						picked sample. Only relevant if the model
+						also exports seiscomp.picker.polarityLabels; ignored
+						otherwise. Below this, polarity is undecidable if
+						polarityUndecidable is set, left unset otherwise.
+						</description>
+					</parameter>
+					<parameter name="polarityUndecidable" type="boolean" default="false">
+						<description>
+						Set the pick's polarity to undecidable, instead of
+						leaving it unset, when the model's first-motion output
+						does not reach polarityMinConfidence. With this on,
+						every pick whose polarity can be assessed carries a
+						polarity. It stays unset if the model exports no
+						seiscomp.picker.polarityLabels or the vertical channel
+						is more than polarityMaxTilt off vertical.
 						</description>
 					</parameter>
 					<parameter name="polarityMaxTilt" type="double" default="20" unit="deg">
@@ -189,12 +200,23 @@
 					<parameter name="polarityMinConfidence" type="double" default="0.5">
 						<description>
 						Minimum confidence (in [0,1]) to set the pick's
-						first-motion polarity, compared against the model's
-						first-motion output at the picked sample. Only
-						relevant if the model also exports
-						seiscomp.picker.polarityLabels; ignored otherwise.
-						Below this, polarity is left unset rather than
-						reported as undecidable.
+						first-motion polarity to up or down, compared against
+						the higher of the model's up/down outputs at the
+						picked sample. Only relevant if the model
+						also exports seiscomp.picker.polarityLabels; ignored
+						otherwise. Below this, polarity is undecidable if
+						polarityUndecidable is set, left unset otherwise.
+						</description>
+					</parameter>
+					<parameter name="polarityUndecidable" type="boolean" default="false">
+						<description>
+						Set the pick's polarity to undecidable, instead of
+						leaving it unset, when the model's first-motion output
+						does not reach polarityMinConfidence. With this on,
+						every pick whose polarity can be assessed carries a
+						polarity. It stays unset if the model exports no
+						seiscomp.picker.polarityLabels or the vertical channel
+						is more than polarityMaxTilt off vertical.
 						</description>
 					</parameter>
 					<parameter name="polarityMaxTilt" type="double" default="20" unit="deg">

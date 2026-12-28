@@ -259,16 +259,23 @@ class OnnxPickerStream {
 using OnnxPickerStreamPtr = std::shared_ptr<OnnxPickerStream>;
 
 
+//! Outcome of ReadPolarity().
+enum class PolarityReading {
+	Unavailable, //!< no polarity rows (or too short): polarity not assessed
+	Up,          //!< "up" row won and reached minConfidence
+	Down,        //!< "down" row won and reached minConfidence
+	Undecided    //!< assessed, but neither row reached minConfidence
+};
+
 //! Reads first-motion polarity at sample idx from the two rows named
-//! by polarityLabels ([up, down]). Returns unset if polarityLabels
-//! isn't exactly 2 names, either row is missing from probs or too
-//! short for idx, or neither value reaches minConfidence. confidence
-//! is set to the winning row's value either way (0 if unset).
-//! @return 0 if the "up" row won (positive first motion), 1 if "down"
-//!         won (negative), unset otherwise.
-OPT(int) ReadPolarity(const std::map<std::string, std::vector<float>> &probs,
-                       const std::vector<std::string> &polarityLabels, int idx,
-                       double minConfidence, double &confidence);
+//! by polarityLabels ([up, down]), setting up/down to their values.
+//! @return Unavailable (up/down 0) if polarityLabels isn't exactly 2
+//!         names, or a row is missing or too short for idx; else
+//!         Up/Down if the higher of the two reaches minConfidence (Up
+//!         on a tie), Undecided otherwise.
+PolarityReading ReadPolarity(const std::map<std::string, std::vector<float>> &probs,
+                             const std::vector<std::string> &polarityLabels, int idx,
+                             double minConfidence, double &up, double &down);
 
 //! How the model's first-motion polarity relates to ground motion,
 //! given the inventory orientation of the vertical channel. The model

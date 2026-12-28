@@ -61,9 +61,9 @@ bool FirstTimeFor(const std::string &key) {
 template <int NComponents>
 DLPicker<NComponents>::DLPicker()
 : _minConfidence(0.4), _lastConfidence(0.0), _strategy(Strategy::Fast),
-  _polarityMinConfidence(0.5), _lastPolarityConfidence(0.0),
-  _polaritySense(PolaritySense::Direct), _lastPolaritySet(false), _nextAttempt(0),
-  _bestConfidence(-1.0), _bestPolarityConfidence(0.0),
+  _polarityMinConfidence(0.5), _polarityUndecidable(false),
+  _polaritySense(PolaritySense::Direct), _nextAttempt(0),
+  _bestConfidence(-1.0),
   _bestLowerUncertainty(-1.0), _bestUpperUncertainty(-1.0),
   _bestRawConfidence(-1.0) {
 	// Without this, DLPicker<3> never gets N/E data routed to it
@@ -129,6 +129,8 @@ bool DLPicker<NComponents>::setup(const Settings &settings) {
 	// polarityLabels; see dl.h and ReadPolarity().
 	try { _polarityMinConfidence = settings.getDouble("picker." + methodID() + ".polarityMinConfidence"); }
 	catch ( ... ) { _polarityMinConfidence = 0.5; }
+	try { _polarityUndecidable = settings.getBool("picker." + methodID() + ".polarityUndecidable"); }
+	catch ( ... ) { _polarityUndecidable = false; }
 
 	// The vertical's orientation, as it affects polarity; see dl.h.
 	double polarityMaxTilt = 20.0;
@@ -231,8 +233,7 @@ bool DLPicker<NComponents>::setup(const Settings &settings) {
 	_nextAttempt = 0;
 	_bestConfidence = -1.0;
 	_bestPickTime = Core::Time();
-	_bestPolarity = Core::None;
-	_bestPolarityConfidence = 0.0;
+	_bestPolarity = PolarityInfo();
 	_bestLowerUncertainty = -1.0;
 	_bestUpperUncertainty = -1.0;
 	_bestRawConfidence = -1.0;
@@ -463,13 +464,24 @@ void DLPicker<NComponents>::process(const Record *record, const DoubleArray &) {
 		// Both no-ops (polarity unset, uncertainty -1) unless the
 		// model declares the corresponding metadata; see dl.h.
 		const auto &cfg = _onnxStream->config();
-		double polarityConfidence = 0.0;
-		OPT(int) polarityRow = ReadPolarity(probs, cfg.polarityLabels, pickIdx,
-		                                     _polarityMinConfidence, polarityConfidence);
-		OPT(Polarity) polarity;
-		if ( polarityRow && _polaritySense != PolaritySense::Unusable ) {
-			bool up = (*polarityRow == 0) != (_polaritySense == PolaritySense::Inverted);
-			polarity = up ? POSITIVE : NEGATIVE;
+		PolarityInfo polarity;
+		if ( _polaritySense != PolaritySense::Unusable ) {
+			PolarityReading reading =
+				ReadPolarity(probs, cfg.polarityLabels, pickIdx,
+				             _polarityMinConfidence, polarity.up, polarity.down);
+			polarity.assessed = reading != PolarityReading::Unavailable;
+			// Ground motion, like the polarity itself.
+			if ( _polaritySense == PolaritySense::Inverted ) {
+				std::swap(polarity.up, polarity.down);
+			}
+			if ( reading == PolarityReading::Up || reading == PolarityReading::Down ) {
+				bool up = (reading == PolarityReading::Up) !=
+				          (_polaritySense == PolaritySense::Inverted);
+				polarity.polarity = up ? POSITIVE : NEGATIVE;
+			}
+			else if ( reading == PolarityReading::Undecided && _polarityUndecidable ) {
+				polarity.polarity = UNDECIDABLE;
+			}
 		}
 		double lowerUncertainty = -1.0, upperUncertainty = -1.0;
 		// A configured uncertaintyMap takes precedence over the
@@ -486,12 +498,14 @@ void DLPicker<NComponents>::process(const Record *record, const DoubleArray &) {
 			                lowerUncertainty, upperUncertainty);
 		}
 
-		SEISCOMP_DEBUG("[%s/%s] attempt %zu/%zu: confidence=%.2f polarity=%s(%.2f) "
+		SEISCOMP_DEBUG("[%s/%s] attempt %zu/%zu: confidence=%.2f polarity=%s(up=%.2f down=%.2f) "
 		               "uncertainty=%.2f/%.2fs%s (ref=%s offset=%.3fs window=%.3fs)",
 		               methodID().c_str(), station.c_str(), _nextAttempt, _attemptDelays.size(),
 		               pickConfidence,
-		               polarity ? (*polarity == POSITIVE ? "up" : "down") : "-",
-		               polarityConfidence, lowerUncertainty, upperUncertainty,
+		               !polarity.polarity ? "-" :
+		               *polarity.polarity == POSITIVE ? "up" :
+		               *polarity.polarity == NEGATIVE ? "down" : "undecidable",
+		               polarity.up, polarity.down, lowerUncertainty, upperUncertainty,
 		               derivedUncertainty ? " (uncertaintyMap)" : "",
 		               _trigger.iso().c_str(), double(windowStart - _trigger),
 		               _onnxStream->windowDuration());
@@ -500,7 +514,6 @@ void DLPicker<NComponents>::process(const Record *record, const DoubleArray &) {
 			_bestConfidence = pickConfidence;
 			_bestPickTime = pickTime;
 			_bestPolarity = polarity;
-			_bestPolarityConfidence = polarityConfidence;
 			_bestLowerUncertainty = lowerUncertainty;
 			_bestUpperUncertainty = upperUncertainty;
 		}
@@ -509,7 +522,7 @@ void DLPicker<NComponents>::process(const Record *record, const DoubleArray &) {
 		// evaluating; the highest-confidence one wins below.
 		if ( _strategy == Strategy::Fast ) {
 			acceptPick(record, pickTime, pickConfidence, polarity,
-			           polarityConfidence, lowerUncertainty, upperUncertainty);
+			           lowerUncertainty, upperUncertainty);
 			return;
 		}
 	}
@@ -518,7 +531,7 @@ void DLPicker<NComponents>::process(const Record *record, const DoubleArray &) {
 	// cleared minConfidence, else reject with the strongest raw P seen.
 	if ( _bestConfidence >= _minConfidence ) {
 		acceptPick(record, _bestPickTime, _bestConfidence, _bestPolarity,
-		           _bestPolarityConfidence, _bestLowerUncertainty, _bestUpperUncertainty);
+		           _bestLowerUncertainty, _bestUpperUncertainty);
 	}
 	else {
 		_lastConfidence = _bestRawConfidence;
@@ -531,12 +544,10 @@ void DLPicker<NComponents>::process(const Record *record, const DoubleArray &) {
 // >>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>
 template <int NComponents>
 void DLPicker<NComponents>::acceptPick(const Record *record, const Core::Time &pickTime,
-                                        double confidence, OPT(Polarity) polarity,
-                                        double polarityConfidence, double lowerUncertainty,
-                                        double upperUncertainty) {
+                                        double confidence, const PolarityInfo &polarity,
+                                        double lowerUncertainty, double upperUncertainty) {
 	_lastConfidence = confidence;
-	_lastPolarityConfidence = polarity ? polarityConfidence : 0.0;
-	_lastPolaritySet = (bool)polarity;
+	_lastPolarity = polarity;
 	setStatus(Finished, 100.);
 
 	Result res;
@@ -552,7 +563,7 @@ void DLPicker<NComponents>::acceptPick(const Record *record, const Core::Time &p
 	res.timeWindowEnd = double(timeWindow().endTime() - pickTime);
 	// Unset (as with AR-AIC/BK) unless the model declares
 	// seiscomp.picker.polarityLabels; see dl.h.
-	res.polarity = polarity;
+	res.polarity = polarity.polarity;
 	emitPick(res);
 }
 // <<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<
@@ -577,11 +588,20 @@ void DLPicker<NComponents>::finalizePick(DataModel::Pick *pick) const {
 	comment->setText(Core::toString(_lastConfidence));
 	pick->add(comment.get());
 
-	if ( _lastPolaritySet ) {
-		DataModel::CommentPtr polarityComment = new DataModel::Comment();
-		polarityComment->setId("polarity_confidence");
-		polarityComment->setText(Core::toString(_lastPolarityConfidence));
-		pick->add(polarityComment.get());
+	// Whenever the polarity was assessed -- set, undecidable or left
+	// unset -- so thresholds can be tuned from real picks. up/down
+	// refer to the ground motion, already swapped for an inverted
+	// sensor like the polarity itself.
+	if ( _lastPolarity.assessed ) {
+		auto addComment = [pick](const char *id, double value) {
+			DataModel::CommentPtr c = new DataModel::Comment();
+			c->setId(id);
+			c->setText(Core::toString(value));
+			pick->add(c.get());
+		};
+		addComment("polarity_confidence", std::max(_lastPolarity.up, _lastPolarity.down));
+		addComment("polarity_up", _lastPolarity.up);
+		addComment("polarity_down", _lastPolarity.down);
 	}
 }
 // <<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<
